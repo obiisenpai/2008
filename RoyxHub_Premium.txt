@@ -1,0 +1,541 @@
+-- // Royx Hub | Premium
+-- // Blox Fruits - Hop Boss Script
+-- // Author: Royx Hub
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
+local VirtualUser = game:GetService("VirtualUser")
+local LocalPlayer = Players.LocalPlayer
+local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local HumanoidRootPart = Character:WaitForChild("HumanoidRootPart")
+local Humanoid = Character:WaitForChild("Humanoid")
+
+-- // State
+local UIVisible = true
+local SelectedBoss = nil
+local AutoKillEnabled = false
+local AttackBossEnabled = false
+local AntiAFKEnabled = false
+local HopLowServerEnabled = false
+local NoclipEnabled = false
+local HoveringOverBoss = false
+
+local BossList = {
+    ["Rip Indra True Form"] = "Rip_Indra",
+    ["Soul Reaper"] = "Soul_Reaper",
+    ["Tyrant of the Skies"] = "Tyrant",
+    ["Dough King"] = "Dough_King",
+}
+
+-- // Fluent UI Setup
+local Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+local SaveManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/dawid-scripts/Fluent/master/Addons/SaveManager.lua"))()
+local InterfaceManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/dawid-scripts/Fluent/master/Addons/InterfaceManager.lua"))()
+
+local Window = Fluent:CreateWindow({
+    Title       = "Royx Hub | Premium",
+    SubTitle    = "Blox Fruits",
+    TabWidth    = 155,
+    Theme       = "Darker",
+    Acrylic     = true,
+    Size        = UDim2.fromOffset(555, 320),
+    MinimizeKey = Enum.KeyCode.LeftControl,
+})
+
+-- // Toggle Button (Circular, Bottom Left, Fixed Position)
+local ToggleButton = Instance.new("ScreenGui")
+ToggleButton.Name = "RoyxHubToggle"
+ToggleButton.ResetOnSpawn = false
+ToggleButton.IgnoreGuiInset = true
+ToggleButton.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ToggleButton.Parent = game.CoreGui
+
+local BtnFrame = Instance.new("Frame")
+BtnFrame.Name = "BtnFrame"
+BtnFrame.Size = UDim2.fromOffset(56, 56)
+BtnFrame.Position = UDim2.new(0, 16, 1, -72)
+BtnFrame.BackgroundTransparency = 1
+BtnFrame.Parent = ToggleButton
+
+local BtnCircle = Instance.new("ImageButton")
+BtnCircle.Name = "ToggleUI"
+BtnCircle.Size = UDim2.fromOffset(56, 56)
+BtnCircle.Position = UDim2.fromOffset(0, 0)
+BtnCircle.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+BtnCircle.BorderSizePixel = 0
+BtnCircle.AutoButtonColor = false
+BtnCircle.Image = "rbxassetid://16060333448"
+BtnCircle.ImageColor3 = Color3.fromRGB(255, 255, 255)
+BtnCircle.Parent = BtnFrame
+
+local BtnCorner = Instance.new("UICorner")
+BtnCorner.CornerRadius = UDim.new(1, 0)
+BtnCorner.Parent = BtnCircle
+
+local BtnStroke = Instance.new("UIStroke")
+BtnStroke.Color = Color3.fromRGB(120, 100, 255)
+BtnStroke.Thickness = 2
+BtnStroke.Parent = BtnCircle
+
+BtnCircle.MouseButton1Click:Connect(function()
+    UIVisible = not UIVisible
+    if UIVisible then
+        Window:Show()
+    else
+        Window:Hide()
+    end
+
+    local targetColor = UIVisible and Color3.fromRGB(120, 100, 255) or Color3.fromRGB(255, 80, 80)
+    TweenService:Create(BtnStroke, TweenInfo.new(0.2), { Color = targetColor }):Play()
+end)
+
+-- // Hover Glow Effect
+BtnCircle.MouseEnter:Connect(function()
+    TweenService:Create(BtnCircle, TweenInfo.new(0.15), { ImageColor3 = Color3.fromRGB(200, 180, 255) }):Play()
+end)
+BtnCircle.MouseLeave:Connect(function()
+    TweenService:Create(BtnCircle, TweenInfo.new(0.15), { ImageColor3 = Color3.fromRGB(255, 255, 255) }):Play()
+end)
+
+-- // Tabs
+local TabBoss     = Window:AddTab({ Title = "Boss",    Icon = "skull" })
+local TabSettings = Window:AddTab({ Title = "Setting", Icon = "settings" })
+
+-- // ===== BOSS TAB =====
+
+-- Boss Selection Dropdown
+TabBoss:AddDropdown("BossSelect", {
+    Title = "Chon Boss",
+    Description = "Chon boss de tu dong hop server",
+    Values = {
+        "Rip Indra True Form",
+        "Soul Reaper",
+        "Tyrant of the Skies",
+        "Dough King",
+    },
+    Multi = false,
+    Default = "Rip Indra True Form",
+    Callback = function(Value)
+        SelectedBoss = Value
+        Fluent:Notify({
+            Title = "Boss Da Chon",
+            Content = "Da chon: " .. tostring(Value),
+            Duration = 3,
+        })
+    end
+})
+
+-- // Smart Server Hop API Functions
+local function GetServers(placeId, cursor)
+    local url = "https://games.roblox.com/v1/games/" .. placeId .. "/servers/Public?limit=100"
+    if cursor and cursor ~= "" then
+        url = url .. "&cursor=" .. cursor
+    end
+    local success, result = pcall(function()
+        return HttpService:JSONDecode(game:HttpGet(url, true))
+    end)
+    if success and result and result.data then
+        return result.data, result.nextPageCursor
+    end
+    return {}, nil
+end
+
+local function BossExistsInServer(serverId)
+    local placeId = game.PlaceId
+    local servers, _ = GetServers(placeId, nil)
+    for _, server in ipairs(servers) do
+        if server.id == serverId then
+            local playerCount = server.playing or 0
+            local maxPlayers = server.maxPlayers or 20
+            if playerCount >= 5 and playerCount <= (maxPlayers - 2) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function FindBestBossServer()
+    if not SelectedBoss then
+        Fluent:Notify({ Title = "Loi", Content = "Vui long chon boss truoc!", Duration = 4 })
+        return nil
+    end
+
+    Fluent:Notify({
+        Title = "Dang Tim Server",
+        Content = "API dang quet server co " .. SelectedBoss .. "...",
+        Duration = 5,
+    })
+
+    local placeId = game.PlaceId
+    local cursor = nil
+    local bestServer = nil
+    local maxAttempts = 5
+    local attempts = 0
+
+    repeat
+        local servers, nextCursor = GetServers(placeId, cursor)
+        cursor = nextCursor
+        attempts = attempts + 1
+
+        for _, server in ipairs(servers) do
+            if server.id ~= game.JobId then
+                local playerCount = server.playing or 0
+                local maxPlayers = server.maxPlayers or 20
+                if playerCount >= 4 and playerCount <= math.floor(maxPlayers * 0.85) then
+                    bestServer = server
+                    break
+                end
+            end
+        end
+
+        if bestServer then break end
+        if not cursor or cursor == "" then break end
+        task.wait(0.5)
+
+    until attempts >= maxAttempts or bestServer ~= nil
+
+    return bestServer
+end
+
+local function HopToServer(server)
+    if not server then return end
+    Fluent:Notify({
+        Title = "Dang Hop Server",
+        Content = "Ket noi toi server co boss...",
+        Duration = 4,
+    })
+    task.wait(1)
+    TeleportService:TeleportToPlaceInstance(game.PlaceId, server.id, LocalPlayer)
+end
+
+-- Auto Kill Boss Toggle
+TabBoss:AddToggle("AutoKillBoss", {
+    Title = "Auto Kill Boss",
+    Description = "Tu dong tim server co boss va hop + tan cong",
+    Default = false,
+    Callback = function(Value)
+        AutoKillEnabled = Value
+        if Value then
+            if not SelectedBoss then
+                Fluent:Notify({ Title = "Loi", Content = "Vui long chon boss truoc!", Duration = 4 })
+                AutoKillEnabled = false
+                return
+            end
+            Fluent:Notify({
+                Title = "Auto Kill Boss: BAT",
+                Content = "Dang tim server co " .. tostring(SelectedBoss),
+                Duration = 4,
+            })
+            task.spawn(function()
+                while AutoKillEnabled do
+                    Character = LocalPlayer.Character
+                    if not Character then task.wait(1) continue end
+
+                    HumanoidRootPart = Character:FindFirstChild("HumanoidRootPart")
+                    if not HumanoidRootPart then task.wait(1) continue end
+
+                    local bossTag = BossList[SelectedBoss]
+                    local bossFound = false
+                    if bossTag then
+                        for _, model in ipairs(workspace:GetChildren()) do
+                            if model.Name:find(bossTag) or model.Name:find(SelectedBoss) then
+                                bossFound = true
+                                break
+                            end
+                        end
+                        local foldersToCheck = {"Enemies", "NPCs", "Bosses", "BossArea"}
+                        for _, folderName in ipairs(foldersToCheck) do
+                            local folder = workspace:FindFirstChild(folderName)
+                            if folder then
+                                for _, model in ipairs(folder:GetChildren()) do
+                                    if model.Name:find(bossTag) or model.Name == SelectedBoss then
+                                        bossFound = true
+                                        break
+                                    end
+                                end
+                            end
+                            if bossFound then break end
+                        end
+                    end
+
+                    if not bossFound then
+                        local server = FindBestBossServer()
+                        if server then
+                            HopToServer(server)
+                            task.wait(15)
+                        else
+                            task.wait(3)
+                        end
+                    else
+                        AttackBossEnabled = true
+                        Fluent:Notify({
+                            Title = "Boss Tim Thay!",
+                            Content = SelectedBoss .. " da xuat hien. Bat dau tan cong!",
+                            Duration = 5,
+                        })
+                        task.wait(5)
+                    end
+
+                    task.wait(1)
+                end
+            end)
+        else
+            AutoKillEnabled = false
+            AttackBossEnabled = false
+            Fluent:Notify({ Title = "Auto Kill Boss: TAT", Content = "", Duration = 2 })
+        end
+    end
+})
+
+-- Attack Boss Toggle
+TabBoss:AddToggle("AttackBoss", {
+    Title = "Attack Boss",
+    Description = "Bay len dau boss va tan cong lien tuc (khong bi roi)",
+    Default = false,
+    Callback = function(Value)
+        AttackBossEnabled = Value
+        if Value then
+            Fluent:Notify({ Title = "Attack Boss: BAT", Content = "Dang tim va bay len dau boss...", Duration = 3 })
+            task.spawn(function()
+                while AttackBossEnabled do
+                    Character = LocalPlayer.Character
+                    if not Character then task.wait(1) continue end
+
+                    HumanoidRootPart = Character:FindFirstChild("HumanoidRootPart")
+                    Humanoid = Character:FindFirstChild("Humanoid")
+                    if not HumanoidRootPart or not Humanoid then task.wait(1) continue end
+
+                    local bossModel = nil
+                    local bossTag = SelectedBoss and BossList[SelectedBoss] or nil
+
+                    local searchIn = {workspace}
+                    local extraFolders = {"Enemies", "NPCs", "Bosses", "BossArea"}
+                    for _, fname in ipairs(extraFolders) do
+                        local f = workspace:FindFirstChild(fname)
+                        if f then table.insert(searchIn, f) end
+                    end
+
+                    for _, container in ipairs(searchIn) do
+                        for _, model in ipairs(container:GetChildren()) do
+                            if bossTag and (model.Name:find(bossTag) or model.Name == SelectedBoss) then
+                                bossModel = model
+                                break
+                            elseif not bossTag then
+                                if model:FindFirstChild("Humanoid") and model:FindFirstChild("HumanoidRootPart") then
+                                    local h = model:FindFirstChild("Humanoid")
+                                    if h and h.MaxHealth > 5000 then
+                                        bossModel = model
+                                        break
+                                    end
+                                end
+                            end
+                        end
+                        if bossModel then break end
+                    end
+
+                    if bossModel then
+                        local bossRoot = bossModel:FindFirstChild("HumanoidRootPart") or bossModel:FindFirstChildOfClass("BasePart")
+                        if bossRoot then
+                            local targetPos = bossRoot.Position + Vector3.new(0, 8, 0)
+                            HumanoidRootPart.CFrame = CFrame.new(targetPos)
+
+                            local bodyVelocity = HumanoidRootPart:FindFirstChild("BossHoverVelocity")
+                            if not bodyVelocity then
+                                bodyVelocity = Instance.new("BodyVelocity")
+                                bodyVelocity.Name = "BossHoverVelocity"
+                                bodyVelocity.MaxForce = Vector3.new(0, math.huge, 0)
+                                bodyVelocity.Velocity = Vector3.new(0, 0, 0)
+                                bodyVelocity.Parent = HumanoidRootPart
+                            end
+
+                            local bossHumanoid = bossModel:FindFirstChildOfClass("Humanoid")
+                            if bossHumanoid and bossHumanoid.Health > 0 then
+                                local tool = Character:FindFirstChildOfClass("Tool")
+                                if tool and tool.Activated then
+                                    tool.Activated:Fire()
+                                end
+
+                                local replicatedStorage = game:GetService("ReplicatedStorage")
+                                local attackRemote = replicatedStorage:FindFirstChild("Remotes")
+                                if attackRemote then
+                                    local dealDmg = attackRemote:FindFirstChild("DealDamage") or attackRemote:FindFirstChild("Attack")
+                                    if dealDmg then
+                                        pcall(function()
+                                            dealDmg:FireServer(bossModel)
+                                        end)
+                                    end
+                                end
+                            elseif bossHumanoid and bossHumanoid.Health <= 0 then
+                                local bvToRemove = HumanoidRootPart:FindFirstChild("BossHoverVelocity")
+                                if bvToRemove then bvToRemove:Destroy() end
+                                if AutoKillEnabled then
+                                    Fluent:Notify({ Title = "Boss Da Chet", Content = "Dang tim server tiep theo...", Duration = 4 })
+                                    task.wait(3)
+                                    local server = FindBestBossServer()
+                                    if server then HopToServer(server) end
+                                end
+                            end
+                        end
+                    end
+
+                    task.wait(0.1)
+                end
+
+                Character = LocalPlayer.Character
+                if Character then
+                    HumanoidRootPart = Character:FindFirstChild("HumanoidRootPart")
+                    if HumanoidRootPart then
+                        local bv = HumanoidRootPart:FindFirstChild("BossHoverVelocity")
+                        if bv then bv:Destroy() end
+                    end
+                end
+            end)
+        else
+            AttackBossEnabled = false
+            Fluent:Notify({ Title = "Attack Boss: TAT", Content = "", Duration = 2 })
+            Character = LocalPlayer.Character
+            if Character then
+                local hrp = Character:FindFirstChild("HumanoidRootPart")
+                if hrp then
+                    local bv = hrp:FindFirstChild("BossHoverVelocity")
+                    if bv then bv:Destroy() end
+                end
+            end
+        end
+    end
+})
+
+-- // ===== SETTINGS TAB =====
+
+-- Anti AFK
+TabSettings:AddToggle("AntiAFK", {
+    Title = "Anti AFK",
+    Description = "Khong bi vang khoi game khi khong hoat dong",
+    Default = false,
+    Callback = function(Value)
+        AntiAFKEnabled = Value
+        if Value then
+            Fluent:Notify({ Title = "Anti AFK: BAT", Content = "Ban se khong bi vang", Duration = 3 })
+            task.spawn(function()
+                while AntiAFKEnabled do
+                    VirtualUser:Button2Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+                    task.wait(0.5)
+                    VirtualUser:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+                    task.wait(20)
+                end
+            end)
+        else
+            Fluent:Notify({ Title = "Anti AFK: TAT", Content = "", Duration = 2 })
+        end
+    end
+})
+
+-- Hop Low Server
+TabSettings:AddToggle("HopLowServer", {
+    Title = "Hop Server Low",
+    Description = "Hop vao server co it nguoi nhat",
+    Default = false,
+    Callback = function(Value)
+        HopLowServerEnabled = Value
+        if Value then
+            Fluent:Notify({ Title = "Dang Tim Server Low...", Content = "Quet server it nguoi nhat", Duration = 4 })
+            task.spawn(function()
+                local placeId = game.PlaceId
+                local cursor = nil
+                local lowestServer = nil
+                local lowestCount = math.huge
+                local maxAttempts = 3
+                local attempts = 0
+
+                repeat
+                    local servers, nextCursor = GetServers(placeId, cursor)
+                    cursor = nextCursor
+                    attempts = attempts + 1
+
+                    for _, server in ipairs(servers) do
+                        if server.id ~= game.JobId then
+                            local playerCount = server.playing or 0
+                            if playerCount > 0 and playerCount < lowestCount then
+                                lowestCount = playerCount
+                                lowestServer = server
+                            end
+                        end
+                    end
+
+                    if not cursor or cursor == "" then break end
+                    task.wait(0.3)
+                until attempts >= maxAttempts
+
+                if lowestServer then
+                    Fluent:Notify({
+                        Title = "Server Tim Thay",
+                        Content = "Server co " .. lowestCount .. " nguoi. Dang hop...",
+                        Duration = 4,
+                    })
+                    task.wait(2)
+                    TeleportService:TeleportToPlaceInstance(game.PlaceId, lowestServer.id, LocalPlayer)
+                else
+                    Fluent:Notify({ Title = "Khong Tim Thay", Content = "Khong co server phu hop", Duration = 4 })
+                end
+
+                HopLowServerEnabled = false
+            end)
+        end
+    end
+})
+
+-- Noclip
+TabSettings:AddToggle("Noclip", {
+    Title = "Noclip",
+    Description = "Bay xuyen tuong va vat the",
+    Default = false,
+    Callback = function(Value)
+        NoclipEnabled = Value
+        if Value then
+            Fluent:Notify({ Title = "Noclip: BAT", Content = "Bay xuyen tuong dang hoat dong", Duration = 3 })
+            task.spawn(function()
+                while NoclipEnabled do
+                    Character = LocalPlayer.Character
+                    if Character then
+                        for _, part in ipairs(Character:GetDescendants()) do
+                            if part:IsA("BasePart") then
+                                part.CanCollide = false
+                            end
+                        end
+                    end
+                    task.wait(0.01)
+                end
+
+                Character = LocalPlayer.Character
+                if Character then
+                    for _, part in ipairs(Character:GetDescendants()) do
+                        if part:IsA("BasePart") then
+                            part.CanCollide = true
+                        end
+                    end
+                end
+            end)
+        else
+            Fluent:Notify({ Title = "Noclip: TAT", Content = "", Duration = 2 })
+        end
+    end
+})
+
+-- // Character respawn handling
+LocalPlayer.CharacterAdded:Connect(function(newChar)
+    Character = newChar
+    HumanoidRootPart = newChar:WaitForChild("HumanoidRootPart")
+    Humanoid = newChar:WaitForChild("Humanoid")
+end)
+
+-- // Startup notification
+task.wait(1)
+Fluent:Notify({
+    Title = "Royx Hub | Premium",
+    Content = "Script da tai thanh cong! Chon boss va bat dau hop.",
+    Duration = 6,
+})
